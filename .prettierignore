@@ -1,0 +1,4 @@
+out
+pnpm-lock.yaml
+scripts/data/botapi-spec.json
+src/botapi/types.generated.ts

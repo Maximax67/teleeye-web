@@ -1,49 +1,73 @@
-import { Tokens } from '@/types';
+/**
+ * Safe wrapper around localStorage: Safari private mode, blocked storage and quota errors must never
+ * crash the app. Falls back to an in-memory map for the lifetime of the page.
+ */
+const memory = new Map<string, string>();
+let backend: Storage | null | undefined;
 
-const TOKEN_KEY = 'teleeye_tokens';
-const THEME_KEY = 'teleeye_theme';
-const API_URL_KEY = 'teleeye_api_url';
-
-export const DEFAULT_API_URL = '/api';
+function ls(): Storage | null {
+  if (backend !== undefined) return backend;
+  try {
+    const s = window.localStorage;
+    const probe = '__teleeye_probe__';
+    s.setItem(probe, '1');
+    s.removeItem(probe);
+    backend = s;
+  } catch {
+    backend = null;
+  }
+  return backend;
+}
 
 export const storage = {
-  getTokens(): Tokens | null {
-    if (typeof window === 'undefined') return null;
-    const data = localStorage.getItem(TOKEN_KEY);
-    return data ? JSON.parse(data) : null;
-  },
-
-  setTokens(tokens: Tokens | null): void {
-    if (typeof window === 'undefined') return;
-    if (tokens) {
-      localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
-    } else {
-      localStorage.removeItem(TOKEN_KEY);
+  get(key: string): string | null {
+    try {
+      const s = ls();
+      return s ? s.getItem(key) : (memory.get(key) ?? null);
+    } catch {
+      return memory.get(key) ?? null;
     }
   },
-
-  getTheme(): 'light' | 'dark' {
-    if (typeof window === 'undefined') return 'light';
-    return (localStorage.getItem(THEME_KEY) as 'light' | 'dark') || 'light';
+  set(key: string, value: string): void {
+    memory.set(key, value);
+    try {
+      ls()?.setItem(key, value);
+    } catch {
+      /* quota exceeded / blocked: keep the in-memory copy */
+    }
   },
-
-  setTheme(theme: 'light' | 'dark'): void {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(THEME_KEY, theme);
+  remove(key: string): void {
+    memory.delete(key);
+    try {
+      ls()?.removeItem(key);
+    } catch {
+      /* ignore */
+    }
   },
-
-  getApiUrl(): string {
-    if (typeof window === 'undefined') return DEFAULT_API_URL;
-    return localStorage.getItem(API_URL_KEY) ?? DEFAULT_API_URL;
+  getJSON<T>(key: string): T | null {
+    const raw = storage.get(key);
+    if (raw == null) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
   },
-
-  setApiUrl(url: string): void {
-    if (typeof window === 'undefined') return;
-    const trimmed = url.trim().replace(/\/$/, '');
-    if (trimmed === DEFAULT_API_URL) {
-      localStorage.removeItem(API_URL_KEY);
-    } else {
-      localStorage.setItem(API_URL_KEY, trimmed);
+  setJSON(key: string, value: unknown): void {
+    try {
+      storage.set(key, JSON.stringify(value));
+    } catch {
+      /* unserialisable: ignore */
     }
   },
 };
+
+export const STORAGE_KEYS = {
+  tokens: 'teleeye_tokens',
+  user: 'teleeye_user',
+  settings: 'teleeye_settings',
+  botFilter: 'teleeye_bot_filter',
+  apiUrl: 'teleeye_api_url',
+  returnTo: 'teleeye_return_to',
+  drafts: 'teleeye_drafts',
+} as const;
