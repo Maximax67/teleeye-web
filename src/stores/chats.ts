@@ -4,6 +4,8 @@ import {
   errorMessage,
   getApi,
   type ChatDto,
+  type ChatsPage,
+  type ListChatsQuery,
   type MarkReadResult,
   type ReadPointer,
 } from '@/api';
@@ -12,13 +14,21 @@ import { botsParam } from './bots';
 
 export const CHATS_PAGE_SIZE = 50;
 
-export function chatLastDate(c: ChatDto): number {
+/** What the order of the list depends on. */
+export type ChatRank = Pick<ChatDto, 'id' | 'pinned_at' | 'last_message'>;
+
+export function chatLastDate(c: ChatRank): number {
   return c.last_message?.date ?? 0;
 }
 
-/** Newest activity first; ties broken by id so the order is total and stable. */
-export function compareChats(a: ChatDto, b: ChatDto): number {
-  return chatLastDate(b) - chatLastDate(a) || b.id - a.id;
+/**
+ * Pinned chats first (latest pin on top), then newest activity; ties broken by id so the order is
+ * total and stable. Same order as the server's list.
+ */
+export function compareChats(a: ChatRank, b: ChatRank): number {
+  return (
+    (b.pinned_at ?? 0) - (a.pinned_at ?? 0) || chatLastDate(b) - chatLastDate(a) || b.id - a.id
+  );
 }
 
 export function chatTitle(
@@ -51,43 +61,152 @@ interface ChatIndex {
 }
 
 /**
+ * How far a list has been read: the last chat of its pages. Chats ranking below it may be known
+ * (from search, a folder, a sync) but are not listed yet, or the list would have holes that fill up
+ * while the user scrolls. null: the whole list has been read. undefined: nothing yet.
+ */
+export type Horizon = ChatRank | null | undefined;
+
+export function extendHorizon(current: Horizon, res: ChatsPage): Horizon {
+  if (res.page >= res.pages) return null;
+  const last = res.items[res.items.length - 1];
+  if (current === null || !last) return current;
+  return !current || compareChats(last, current) > 0 ? last : current;
+}
+
+export function aboveHorizon(chat: ChatRank, horizon: Horizon): boolean {
+  return !horizon || compareChats(chat, horizon) <= 0;
+}
+
+/** Which local state of a chat must survive an incoming server copy. */
+export interface KeepLocal {
+  read?: (id: number) => boolean;
+  prefs?: (id: number) => boolean;
+}
+
+/**
  * Merges server chats into the index. Unchanged chats keep their object identity (no re-render).
- * `keepReadState(id)` protects read state that a newer local mark-read already updated.
+ * `keep` protects local changes the server copy may not know about yet.
  */
 export function mergeChats(
   index: ChatIndex,
   items: readonly ChatDto[],
-  keepReadState?: (id: number) => boolean,
+  keep: KeepLocal = {},
 ): ChatIndex & { changed: boolean } {
   let byId = index.byId;
   let changed = false;
-  let idsChanged = false;
+  let orderChanged = false;
   for (const raw of items) {
     const prev = byId[raw.id];
     let next = raw;
-    if (prev && keepReadState?.(raw.id)) {
-      next = { ...raw, unread_count: prev.unread_count, read_messages: prev.read_messages };
+    if (prev && keep.read?.(raw.id)) {
+      next = { ...next, unread_count: prev.unread_count, read_messages: prev.read_messages };
+    }
+    if (prev && keep.prefs?.(raw.id)) {
+      next = { ...next, pinned_at: prev.pinned_at, is_archived: prev.is_archived };
     }
     if (prev && sameChat(prev, next)) continue;
     if (byId === index.byId) byId = { ...byId };
     byId[raw.id] = next;
     changed = true;
-    if (!prev || chatLastDate(prev) !== chatLastDate(next)) idsChanged = true;
+    if (!prev || movesChat(prev, next)) orderChanged = true;
   }
   if (!changed) return { byId: index.byId, ids: index.ids, changed: false };
   let ids = index.ids;
   const known = new Set(ids);
   const fresh = items.filter((c) => !known.has(c.id));
-  if (fresh.length || idsChanged) {
-    ids = [...new Set([...ids, ...fresh.map((c) => c.id)])];
-    ids.sort((a, b) => compareChats(byId[a] as ChatDto, byId[b] as ChatDto));
+  if (fresh.length || orderChanged) {
+    ids = sortIds([...new Set([...ids, ...fresh.map((c) => c.id)])], byId);
   }
   return { byId, ids, changed };
 }
 
-// read state written locally (mark-read) must not be overwritten by a sync that started earlier
-const readAppliedAt = new Map<number, number>();
-const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+function movesChat(a: ChatDto, b: ChatDto): boolean {
+  return chatLastDate(a) !== chatLastDate(b) || (a.pinned_at ?? null) !== (b.pinned_at ?? null);
+}
+
+function sortIds(ids: number[], byId: Record<number, ChatDto>): number[] {
+  return ids.sort((a, b) => compareChats(byId[a] as ChatDto, byId[b] as ChatDto));
+}
+
+export const stamp = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+/**
+ * Remembers local changes so that an answer requested before them cannot undo them: a sync that
+ * started earlier, or one that overtakes the request still on its way.
+ */
+function createGuard() {
+  const pending = new Map<number, number>();
+  const appliedAt = new Map<number, number>();
+  return {
+    /** A change is on its way to the server. Call the result once it has answered (or failed). */
+    hold(id: number): () => void {
+      pending.set(id, (pending.get(id) ?? 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const left = (pending.get(id) ?? 1) - 1;
+        if (left > 0) pending.set(id, left);
+        else pending.delete(id);
+        appliedAt.set(id, stamp());
+      };
+    },
+    /** A change the server has already confirmed. */
+    touch(id: number): void {
+      appliedAt.set(id, stamp());
+    },
+    pending: (id: number) => pending.has(id),
+    /** True when an answer requested at `since` may be older than what is shown. */
+    blocks: (id: number, since: number) => pending.has(id) || (appliedAt.get(id) ?? 0) > since,
+    clear(): void {
+      pending.clear();
+      appliedAt.clear();
+    },
+  };
+}
+
+export const readGuard = createGuard();
+export const prefGuard = createGuard();
+
+const keepSince = (since: number): KeepLocal => ({
+  read: (id) => readGuard.blocks(id, since),
+  prefs: (id) => prefGuard.blocks(id, since),
+});
+
+/** Lists other than the main one. Each pages on its own; the chats themselves live in `byId`. */
+export type ViewKey = 'archive' | `folder:${number}`;
+
+export interface ViewState {
+  status: 'loading' | 'ready' | 'error';
+  error: string | null;
+  page: number;
+  pages: number;
+  loadingMore: boolean;
+  /** chats left the list since it was read: read the last page again before the next one */
+  shifted: boolean;
+  horizon: Horizon;
+}
+
+export function viewQuery(key: ViewKey): Pick<ListChatsQuery, 'archived' | 'folderId'> {
+  return key === 'archive' ? { archived: true } : { folderId: Number(key.slice(7)) };
+}
+
+/**
+ * The page(s) to request for "load more". Offset paging skips chats when earlier ones leave the
+ * list, so after such a change the last page is read once more first.
+ */
+async function nextPages(
+  page: number,
+  pages: number,
+  shifted: boolean,
+  fetch: (page: number) => Promise<ChatsPage>,
+): Promise<ChatsPage[]> {
+  const out: ChatsPage[] = [];
+  if (shifted && page > 0) out.push(await fetch(page));
+  if (page < (out[0]?.pages ?? pages)) out.push(await fetch(page + 1));
+  return out;
+}
 
 export interface SearchState {
   query: string;
@@ -118,9 +237,15 @@ interface ChatsState extends ChatIndex {
   loadingMore: boolean;
   serverTime: number | null;
   syncSupported: boolean;
+  /** see ViewState.shifted and Horizon; these two describe the main list */
+  shifted: boolean;
+  horizon: Horizon;
   /** chat ids that were requested directly and do not exist / are not accessible */
   missing: Record<number, string>;
   search: SearchState;
+  views: Partial<Record<ViewKey, ViewState>>;
+  /** grows with every reset: lists on screen load again */
+  epoch: number;
 
   loadFirst: () => Promise<void>;
   loadMore: () => Promise<void>;
@@ -129,7 +254,14 @@ interface ChatsState extends ChatIndex {
   fetchChat: (chatId: number) => Promise<ChatDto | null>;
   runSearch: (query: string) => Promise<void>;
   searchMore: () => Promise<void>;
+  /** (Re)reads the first page of the archive or of a folder. Failures end up in the view state. */
+  loadView: (key: ViewKey) => Promise<void>;
+  loadMoreView: (key: ViewKey) => Promise<void>;
+  dropView: (key: ViewKey) => void;
+  markShifted: () => void;
   upsert: (items: readonly ChatDto[]) => void;
+  /** Optimistic local changes. */
+  patch: (changes: readonly (readonly [number, Partial<ChatDto>])[]) => void;
   applyRead: (chatId: number, result: MarkReadResult) => void;
   reset: () => void;
 }
@@ -149,9 +281,23 @@ function initial() {
     loadingMore: false,
     serverTime: null as number | null,
     syncSupported: true,
+    shifted: false,
+    horizon: undefined as Horizon,
     missing: {} as Record<number, string>,
     search: emptySearch(),
+    views: {} as Partial<Record<ViewKey, ViewState>>,
+    epoch: generation,
   };
+}
+
+/** One page of the main list, which leaves archived chats out. */
+function listMain(page: number): Promise<ChatsPage> {
+  return getApi().chats.list({
+    page,
+    size: CHATS_PAGE_SIZE,
+    bots: botsParam(),
+    archived: false,
+  });
 }
 
 export const useChats = create<ChatsState>()((set, get) => ({
@@ -159,11 +305,12 @@ export const useChats = create<ChatsState>()((set, get) => ({
 
   async loadFirst() {
     const gen = generation;
+    const startedAt = stamp();
     set({ status: get().ids.length ? get().status : 'loading', error: null });
     try {
-      const page = await getApi().chats.list({ page: 1, size: CHATS_PAGE_SIZE, bots: botsParam() });
+      const page = await listMain(1);
       if (gen !== generation) return;
-      const merged = mergeChats(get(), page.items);
+      const merged = mergeChats(get(), page.items, keepSince(startedAt));
       set({
         byId: merged.byId,
         ids: merged.ids,
@@ -172,6 +319,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
         page: Math.max(get().page, 1),
         pages: page.pages,
         total: page.total,
+        horizon: extendHorizon(get().horizon, page),
       });
     } catch (e) {
       if (gen !== generation) return;
@@ -181,25 +329,27 @@ export const useChats = create<ChatsState>()((set, get) => ({
   },
 
   async loadMore() {
-    const { loadingMore, page, pages, status } = get();
-    if (loadingMore || status !== 'ready' || page >= pages) return;
+    const { loadingMore, page, pages, status, shifted } = get();
+    if (loadingMore || status !== 'ready' || (page >= pages && !shifted)) return;
     const gen = generation;
-    set({ loadingMore: true });
+    const startedAt = stamp();
+    set({ loadingMore: true, shifted: false });
     try {
-      const res = await getApi().chats.list({
-        page: page + 1,
-        size: CHATS_PAGE_SIZE,
-        bots: botsParam(),
-      });
-      if (gen !== generation) return;
-      const merged = mergeChats(get(), res.items);
-      set({
-        byId: merged.byId,
-        ids: merged.ids,
-        page: res.page,
-        pages: res.pages,
-        total: res.total,
-      });
+      for (const res of await nextPages(page, pages, shifted, listMain)) {
+        if (gen !== generation) return;
+        const merged = mergeChats(get(), res.items, keepSince(startedAt));
+        set({
+          byId: merged.byId,
+          ids: merged.ids,
+          page: Math.max(get().page, res.page),
+          pages: res.pages,
+          total: res.total,
+          horizon: extendHorizon(get().horizon, res),
+        });
+      }
+    } catch (e) {
+      if (gen === generation && shifted) set({ shifted: true });
+      throw e;
     } finally {
       if (gen === generation) set({ loadingMore: false });
     }
@@ -207,9 +357,10 @@ export const useChats = create<ChatsState>()((set, get) => ({
 
   async refresh() {
     const gen = generation;
-    const res = await getApi().chats.list({ page: 1, size: CHATS_PAGE_SIZE, bots: botsParam() });
+    const startedAt = stamp();
+    const res = await listMain(1);
     if (gen !== generation) return;
-    const merged = mergeChats(get(), res.items);
+    const merged = mergeChats(get(), res.items, keepSince(startedAt));
     set({
       byId: merged.byId,
       ids: merged.ids,
@@ -217,13 +368,14 @@ export const useChats = create<ChatsState>()((set, get) => ({
       error: null,
       pages: Math.max(res.pages, get().page),
       total: res.total,
+      horizon: extendHorizon(get().horizon, res),
     });
   },
 
   sync() {
     if (inflightSync) return inflightSync;
     const gen = generation;
-    const startedAt = now();
+    const startedAt = stamp();
     const run = async () => {
       const { serverTime, syncSupported } = get();
       if (!syncSupported) return get().refresh();
@@ -235,18 +387,13 @@ export const useChats = create<ChatsState>()((set, get) => ({
           await get().refresh();
           if (gen !== generation) return;
         }
-        const merged = mergeChats(
-          get(),
-          res.items,
-          (id) => (readAppliedAt.get(id) ?? 0) > startedAt,
-        );
+        const merged = mergeChats(get(), res.items, keepSince(startedAt));
         set({
           byId: merged.byId,
           ids: merged.ids,
           serverTime: res.server_time,
           status: 'ready',
           error: null,
-          total: Math.max(get().total, merged.ids.length),
         });
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) {
@@ -291,6 +438,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
       return;
     }
     const gen = generation;
+    const startedAt = stamp();
     set({ search: { ...emptySearch(), query: q, status: 'loading' } });
     try {
       const res = await getApi().chats.list({
@@ -300,7 +448,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
         search: q,
       });
       if (gen !== generation || get().search.query !== q) return;
-      const merged = mergeChats(get(), res.items);
+      const merged = mergeChats(get(), res.items, keepSince(startedAt));
       set({
         byId: merged.byId,
         ids: merged.ids,
@@ -324,6 +472,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
     const { search } = get();
     if (search.status !== 'ready' || search.loadingMore || search.page >= search.pages) return;
     const gen = generation;
+    const startedAt = stamp();
     const q = search.query;
     set({ search: { ...search, loadingMore: true } });
     try {
@@ -334,7 +483,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
         search: q,
       });
       if (gen !== generation || get().search.query !== q) return;
-      const merged = mergeChats(get(), res.items);
+      const merged = mergeChats(get(), res.items, keepSince(startedAt));
       const cur = get().search;
       set({
         byId: merged.byId,
@@ -352,15 +501,133 @@ export const useChats = create<ChatsState>()((set, get) => ({
     }
   },
 
+  async loadView(key) {
+    const gen = generation;
+    const startedAt = stamp();
+    const before = get().views[key];
+    const put = (view: ViewState) => set((s) => ({ views: { ...s.views, [key]: view } }));
+    if (!before || before.status === 'error') {
+      put({
+        status: 'loading',
+        error: null,
+        page: 0,
+        pages: 0,
+        loadingMore: false,
+        shifted: false,
+        horizon: undefined,
+      });
+    }
+    try {
+      const res = await getApi().chats.list({
+        page: 1,
+        size: CHATS_PAGE_SIZE,
+        bots: botsParam(),
+        ...viewQuery(key),
+      });
+      const view = get().views[key];
+      if (gen !== generation || !view) return;
+      const merged = mergeChats(get(), res.items, keepSince(startedAt));
+      set({ byId: merged.byId, ids: merged.ids });
+      put({
+        ...view,
+        status: 'ready',
+        error: null,
+        page: Math.max(view.page, 1),
+        pages: res.pages,
+        horizon: extendHorizon(view.horizon, res),
+      });
+    } catch (e) {
+      const view = get().views[key];
+      if (gen !== generation || !view) return;
+      put({
+        ...view,
+        status: view.status === 'ready' ? 'ready' : 'error',
+        error: errorMessage(e),
+      });
+    }
+  },
+
+  async loadMoreView(key) {
+    const view = get().views[key];
+    if (!view || view.status !== 'ready' || view.loadingMore) return;
+    if (view.page >= view.pages && !view.shifted) return;
+    const gen = generation;
+    const startedAt = stamp();
+    const patchView = (change: Partial<ViewState>) =>
+      set((s) => {
+        const cur = s.views[key];
+        return cur ? { views: { ...s.views, [key]: { ...cur, ...change } } } : s;
+      });
+    patchView({ loadingMore: true, shifted: false });
+    try {
+      const results = await nextPages(view.page, view.pages, view.shifted, (page) =>
+        getApi().chats.list({
+          page,
+          size: CHATS_PAGE_SIZE,
+          bots: botsParam(),
+          ...viewQuery(key),
+        }),
+      );
+      if (gen !== generation) return;
+      let horizon = view.horizon;
+      for (const res of results) {
+        const merged = mergeChats(get(), res.items, keepSince(startedAt));
+        set({ byId: merged.byId, ids: merged.ids });
+        horizon = extendHorizon(horizon, res);
+        patchView({ page: Math.max(view.page, res.page), pages: res.pages, horizon });
+      }
+    } catch {
+      if (gen === generation) patchView({ shifted: view.shifted });
+    } finally {
+      if (gen === generation) patchView({ loadingMore: false });
+    }
+  },
+
+  dropView(key) {
+    set((s) => {
+      const { [key]: _drop, ...views } = s.views;
+      return { views };
+    });
+  },
+
+  markShifted() {
+    set((s) => {
+      const views: ChatsState['views'] = {};
+      for (const [key, view] of Object.entries(s.views) as [ViewKey, ViewState][]) {
+        views[key] = { ...view, shifted: true };
+      }
+      return { shifted: true, views };
+    });
+  },
+
   upsert(items) {
-    const merged = mergeChats(get(), items);
+    const merged = mergeChats(get(), items, {
+      read: readGuard.pending,
+      prefs: prefGuard.pending,
+    });
     if (merged.changed) set({ byId: merged.byId, ids: merged.ids });
+  },
+
+  patch(changes) {
+    const { byId, ids } = get();
+    const next = { ...byId };
+    let changed = false;
+    let moved = false;
+    for (const [id, change] of changes) {
+      const chat = next[id];
+      if (!chat) continue;
+      const updated = { ...chat, ...change };
+      next[id] = updated;
+      changed = true;
+      if (movesChat(chat, updated)) moved = true;
+    }
+    if (changed) set({ byId: next, ids: moved ? sortIds([...ids], next) : ids });
   },
 
   applyRead(chatId, result) {
     const chat = get().byId[chatId];
     if (!chat) return;
-    readAppliedAt.set(chatId, now());
+    readGuard.touch(chatId);
     const pointers: ReadPointer[] = [...(chat.read_messages ?? [])];
     const i = pointers.findIndex((p) => p.message_thread_id === result.message_thread_id);
     const entry = { message_thread_id: result.message_thread_id, message_id: result.message_id };
@@ -377,7 +644,8 @@ export const useChats = create<ChatsState>()((set, get) => ({
   reset() {
     generation += 1;
     inflightSync = null;
-    readAppliedAt.clear();
+    readGuard.clear();
+    prefGuard.clear();
     set(initial());
   },
 }));

@@ -21,7 +21,8 @@ export type MenuEntry =
 
 export type MenuAnchor =
   | { type: 'element'; el: HTMLElement; align?: 'start' | 'end' }
-  | { type: 'point'; x: number; y: number };
+  /** `returnTo`: what gets the focus back when the menu is closed with Esc */
+  | { type: 'point'; x: number; y: number; returnTo?: HTMLElement };
 
 const MARGIN = 8;
 
@@ -102,6 +103,7 @@ export function Menu({
         e.stopPropagation();
         onCloseRef.current();
         if (anchor?.type === 'element') anchor.el.focus();
+        else anchor?.returnTo?.focus();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         items[(i + 1) % items.length]?.focus();

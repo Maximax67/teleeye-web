@@ -98,6 +98,9 @@ export interface ChatDto {
   bot_ids?: number[] | null;
   can_send?: boolean | null;
   send_bot_ids?: number[] | null;
+  /** unix seconds when the user pinned the chat; null = not pinned */
+  pinned_at?: number | null;
+  is_archived?: boolean | null;
 }
 
 export interface ChatsPage {
@@ -112,6 +115,35 @@ export interface ChatsSync {
   server_time: number;
   items: ChatDto[];
   truncated: boolean;
+}
+
+export interface UnreadChat {
+  chat_id: number;
+  unread_count: number;
+  is_archived: boolean;
+}
+
+/** Every chat with unread messages, for badges on lists that are only partly loaded. */
+export interface ChatsSummary {
+  unread: UnreadChat[];
+  archived_count: number;
+}
+
+export interface ChatPreferencesBody {
+  pinned?: boolean;
+  archived?: boolean;
+}
+
+export interface FolderDto {
+  id: number;
+  name: string;
+  chat_ids: number[];
+}
+
+export interface FoldersResponse {
+  folders: FolderDto[];
+  max_folders: number;
+  max_chats: number;
 }
 
 export type NameSource = 'edited' | 'created' | 'reply' | 'default' | null;

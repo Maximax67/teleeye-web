@@ -13,6 +13,7 @@ import { scopeKey, type Scope } from '@/lib/scope';
 import { useChats } from './chats';
 import { useMessages } from './messages';
 import { markRead } from './read';
+import { useSettings } from './settings';
 
 const CHAT = -100500;
 const scope: Scope = { chatId: CHAT, thread: null };
@@ -159,6 +160,19 @@ describe('message store', () => {
     await useMessages.getState().send(scope, { text: '   \n ' });
     expect(pending()).toEqual([]);
     expect(server.messages).toHaveLength(120);
+  });
+
+  it('sends nothing in safe mode, not even a retry', async () => {
+    await useMessages.getState().open(scope);
+    server.sendError = new ApiError(500, 'down');
+    await useMessages.getState().send(scope, { text: 'typed before' });
+    server.sendError = null;
+    useSettings.setState({ readOnly: true });
+    await useMessages.getState().retrySend(scope, pending()[0]?.tempId as number);
+    await useMessages.getState().send(scope, { text: 'by accident' });
+    expect(server.messages).toHaveLength(120);
+    expect(pending().map((p) => p.status)).toEqual(['failed']);
+    useSettings.setState({ readOnly: false });
   });
 });
 

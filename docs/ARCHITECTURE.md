@@ -61,7 +61,8 @@ Strict TS (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` **off**), no
 #/c/:chatId/t/:topicId               forum topic (General = 1)     ·  /t/all = whole-chat timeline (P2)
 #/c/:chatId/r/:rootId                reply thread of a non-forum chat (panel ≥1100px, full screen below)
 …?m=<messageId>                      focus (jump to + highlight) a message inside the current scope
-#/settings[/profile|bots|sessions|appearance|about]
+#/archive                            archived chats (in the chat list column)
+#/settings[/bots|folders|profile|sessions|appearance|about]
 #/login  #/signup  #/reset-password?email=…
 ```
 
@@ -81,6 +82,7 @@ Everything talks to an injectable `Api` (`api/index.ts`), so tests use `test/fak
 | `bots`                 | the user's bots (`/telegram/bots`), `myBotIds`, selected **bot filter** (`botIds[]`, empty = all, persisted) |
 | `chats`                | normalized `byId`, ordered `ids`, paging, filters (`search`, `chatTypes`, bots), sync state (§5)             |
 | `threads`              | per-chat `ThreadDto[]` (topic list / reply roots) with client-side name derivation (§6)                      |
+| `organizer`            | pins, archive, folders and unread badges (§11)                                                               |
 | `messages`             | normalized `cache['{chatId}:{id}']`, per-scope **windows**, optimistic sends (§5)                            |
 
 A **scope** = one message list: `{ chatId, thread: {kind:'topic', id} | {kind:'reply', id} | {kind:'all'} }`
@@ -221,3 +223,20 @@ Chat list items ≥ 64 px, rows are links (`<a href="#/c/…">`) so middle-click
   values, with media loading, missing and failed): no crash, no invalid HTML, no "undefined" on screen.
 - Visual QA with Playwright against the dev harness (`teleeye-api/dev`) at 390×844 and 1440×900, light and dark.
 - Error handling: every list has loading / empty / error(+retry) states; API `detail` is shown to the user, never "Request failed".
+
+## 11. Organizing chats and safe mode
+
+- **Where it lives.** Pins, archive and folders are per user on the server (`stores/organizer.ts`), so they
+  follow the account. The store is optimistic: it applies a change at once, rolls it back if the request
+  fails, serialises requests per chat and ignores polls that started before a change. If `GET /folders`
+  answers 404 (an older API), the menus and folder UI stay hidden.
+- **Order.** Pinned chats (latest pin first), then by last message. The chat list is paginated, so a list
+  only shows chats down to the point it has been read to; chats known from elsewhere (search, a folder)
+  do not appear out of order.
+- **Menus.** Right-click or long-press on a chat row: Pin, Mark as read, Add to folder, Remove from the
+  folder, Archive. A long press never also opens the chat. Folder tabs have their own menu.
+- **Archive.** Archiving unpins. An archived chat stays archived when new messages arrive. It still shows
+  in search and in its folders.
+- **Badges.** Folder and archive badges come from `GET /chats/summary`, not from the loaded pages.
+- **Safe mode** (`settings.readOnly`) is per device: no composer, no reply or retry actions, and
+  `send` / `retrySend` in the message store do nothing.

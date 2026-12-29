@@ -14,6 +14,7 @@ import {
   useWindowMessages,
   type PendingMessage,
 } from '@/stores/messages';
+import { useSettings } from '@/stores/settings';
 import { useTopicView } from '@/stores/threads';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
@@ -77,6 +78,8 @@ function TopicLabel({ chatId, topicId }: { chatId: number; topicId: number }) {
 }
 
 function PendingStrip({ scope, pending }: { scope: Scope; pending: PendingMessage }) {
+  // in safe mode nothing gets sent, a retry included
+  const readOnly = useSettings((s) => s.readOnly);
   if (pending.status === 'sending') {
     return (
       <div className="text-ink-subtle flex items-center justify-end gap-1.5 px-4 pt-0.5 text-xs">
@@ -93,13 +96,15 @@ function PendingStrip({ scope, pending }: { scope: Scope; pending: PendingMessag
       <span className="inline-flex items-center gap-1">
         <AlertCircle size={13} /> {pending.error ?? 'Not sent'}
       </span>
-      <button
-        type="button"
-        className="font-semibold underline underline-offset-2"
-        onClick={() => void retrySend(scope, pending.tempId)}
-      >
-        Retry
-      </button>
+      {!readOnly ? (
+        <button
+          type="button"
+          className="font-semibold underline underline-offset-2"
+          onClick={() => void retrySend(scope, pending.tempId)}
+        >
+          Retry
+        </button>
+      ) : null}
       <button
         type="button"
         className="text-ink-muted font-semibold underline underline-offset-2"

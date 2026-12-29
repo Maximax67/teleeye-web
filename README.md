@@ -6,15 +6,15 @@ Tailwind) that talks only to the TeleEye API.
 
 ## Before you deploy
 
-This frontend needs the matching API changes (`teleeye-api-v2.patch`). Follow `API_CHANGES.md`, which the
-patch adds to the API repository. In short, in this order:
+This frontend needs the matching API changes: `teleeye-api-v2.patch`, then `teleeye-api-folders.patch`.
+Follow `API_CHANGES.md`, which the patches add to the API repository. In short, in this order:
 
 1. Back up the database, then run `alembic upgrade head` in the API project **before** the new API code
    starts.
 2. Push this code to the web repository's `main` branch, then build and deploy the API image. Its
    Dockerfile clones that branch, runs `pnpm install --frozen-lockfile && pnpm build` and serves `out/`.
-3. Run `python -m scripts.backfill_orphan_messages --dry-run`, then without `--dry-run`, to bring back the
-   messages that are in the database but were never shown.
+3. Once: run `python -m scripts.backfill_orphan_messages --dry-run`, then without `--dry-run`, to bring back
+   the messages that are in the database but were never shown.
 
 ## Develop
 
@@ -50,6 +50,11 @@ when unset. A different address can also be entered on the sign-in screen.
 - **Groups:** turn the bot's privacy mode off (`/setprivacy` in @BotFather) and re-add it to the group,
   otherwise it only receives commands, replies to it and mentions.
 - **Teammates:** Settings → Bots → **Team access** shares a bot's chats with another account.
+- **Pin, archive, mark as read:** right-click a chat (long-press on a phone).
+- **Folders:** pick **Add to folder…** in the same menu, or go to Settings → Folders. Up to 20 folders of 200
+  chats each. Pins, the archive and folders belong to your account and follow you to other devices.
+- **Safe mode:** Settings → **Safe mode** removes the message box on this device, so nothing is sent by
+  accident. A shield in the chat header shows that it is on.
 
 ## Limits that come from the Telegram Bot API
 

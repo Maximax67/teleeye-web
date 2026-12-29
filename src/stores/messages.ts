@@ -16,6 +16,7 @@ import { messageKey, scopeKey, scopeThreadId, type Scope } from '@/lib/scope';
 import { GENERAL_TOPIC_ID } from '@/lib/topics';
 import { botsParam, useBots } from './bots';
 import { pointerFor, unreadOf, useChats } from './chats';
+import { useSettings } from './settings';
 import { useThreads } from './threads';
 import {
   appendNewer,
@@ -540,6 +541,8 @@ export const useMessages = create<MessagesState>()((set, get) => {
     },
 
     async send(scope, input) {
+      // safe mode: the last line of defence behind the hidden message box
+      if (useSettings.getState().readOnly) return;
       const key = scopeKey(scope);
       const chat = useChats.getState().byId[scope.chatId];
       if (!chat) return;
@@ -599,6 +602,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
 
     async retrySend(scope, tempId) {
       const key = scopeKey(scope);
+      if (useSettings.getState().readOnly) return;
       const entry = get().pending[key]?.find((p) => p.tempId === tempId);
       if (!entry || entry.status !== 'failed') return;
       updatePending(key, tempId, (p) => ({ ...p, status: 'sending', error: null }));

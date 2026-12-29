@@ -2,10 +2,12 @@ import {
   ArrowLeft,
   Bot,
   ChevronRight,
+  Folder,
   Info,
   LogOut,
   MonitorSmartphone,
   Palette,
+  ShieldCheck,
   User,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -13,17 +15,21 @@ import { cn } from '@/lib/cn';
 import { useLayoutMode } from '@/lib/hooks';
 import { goBack, useRoute, type SettingsTab } from '@/lib/router';
 import { useAuth } from '@/stores/auth';
+import { useSettings } from '@/stores/settings';
 import { Avatar } from '@/ui/Avatar';
 import { IconButton } from '@/ui/IconButton';
 import { Link } from '@/ui/Link';
+import { Switch } from '@/ui/Switch';
 import { AboutPanel } from './AboutPanel';
 import { AppearancePanel } from './AppearancePanel';
 import { BotsPanel } from './BotsPanel';
+import { FoldersPanel } from './FoldersPanel';
 import { ProfilePanel } from './ProfilePanel';
 import { SessionsPanel } from './SessionsPanel';
 
 const TABS: readonly { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: 'bots', label: 'Bots', icon: <Bot size={20} /> },
+  { id: 'folders', label: 'Folders', icon: <Folder size={20} /> },
   { id: 'profile', label: 'Profile', icon: <User size={20} /> },
   { id: 'sessions', label: 'Devices', icon: <MonitorSmartphone size={20} /> },
   { id: 'appearance', label: 'Appearance', icon: <Palette size={20} /> },
@@ -32,6 +38,7 @@ const TABS: readonly { id: SettingsTab; label: string; icon: ReactNode }[] = [
 
 const PANELS: Record<SettingsTab, () => ReactNode> = {
   bots: BotsPanel,
+  folders: FoldersPanel,
   profile: ProfilePanel,
   sessions: SessionsPanel,
   appearance: AppearancePanel,
@@ -56,6 +63,27 @@ function Header({
       ) : null}
       <h1 className="px-2 text-lg font-semibold">{title}</h1>
     </header>
+  );
+}
+
+/** Read-only switch, kept one tap away: nothing can be sent by accident while it is on. */
+function SafeMode() {
+  const readOnly = useSettings((s) => s.readOnly);
+  return (
+    <div className="border-line mt-1 flex min-h-14 items-center gap-3 border-y px-4 py-2">
+      <ShieldCheck size={20} className={readOnly ? 'text-accent' : 'text-ink-muted'} />
+      <div className="min-w-0 flex-1">
+        <div className="text-[0.9375rem] font-medium">Safe mode</div>
+        <div className="text-ink-muted text-[0.8125rem]">
+          {readOnly ? 'On: you can read, not send' : 'Hides the message box'}
+        </div>
+      </div>
+      <Switch
+        label="Safe mode"
+        checked={readOnly}
+        onChange={(v) => useSettings.getState().update({ readOnly: v })}
+      />
+    </div>
   );
 }
 
@@ -88,6 +116,7 @@ function Menu({ active }: { active: SettingsTab | null }) {
           {active == null ? <ChevronRight size={18} className="text-ink-subtle" /> : null}
         </Link>
       ))}
+      <SafeMode />
       <button
         type="button"
         onClick={() => void useAuth.getState().logout()}

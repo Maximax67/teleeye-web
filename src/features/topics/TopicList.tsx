@@ -49,7 +49,7 @@ const TopicRow = memo(function TopicRow({
       to={chatHref(chatId, { kind: 'topic', id: topic.id })}
       aria-current={selected ? 'page' : undefined}
       className={cn(
-        'cv-auto tap relative flex items-center gap-3 px-3 py-2.5 transition-colors',
+        'cv-auto tap relative flex items-center gap-3 px-3 py-2.5 transition-colors [--row-content:44px]',
         selected ? 'bg-accent-soft' : 'hover:bg-subtle active:bg-subtle',
       )}
     >

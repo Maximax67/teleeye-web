@@ -5,9 +5,13 @@ import { useBots } from './bots';
 import { useChats } from './chats';
 import { useConnection } from './connection';
 import { useMessages } from './messages';
+import { useOrganizer } from './organizer';
 import { useThreads } from './threads';
 
-/** Loads the bots, then keeps the chat list fresh: sync every 5 s, full refresh every 60 s. */
+/**
+ * Loads the bots, then keeps the chat list fresh: sync every 5 s, full refresh every 60 s, unread
+ * badges every 20 s and folders every 60 s.
+ */
 export function useChatsLive(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
@@ -33,19 +37,37 @@ export function useChatsLive(enabled: boolean): void {
         if (useChats.getState().status === 'ready') await useChats.getState().refresh();
       },
     });
+    const badges = createPoller({
+      name: 'chats-summary',
+      intervalMs: 20_000,
+      onOutcome: report,
+      run: (signal) => useOrganizer.getState().loadSummary(signal),
+    });
+    const folders = createPoller({
+      name: 'folders',
+      intervalMs: 60_000,
+      onOutcome: report,
+      run: (signal) => useOrganizer.getState().loadFolders(signal),
+    });
     sync.start();
     full.start();
+    folders.start();
+    badges.start();
     // after a data reset (bot filter changed) reload immediately instead of waiting for the next tick
     const unsub = useChats.subscribe((s, prev) => {
       if (s.status === 'idle' && prev.status !== 'idle') {
         void useBots.getState().load();
         sync.kick();
+        folders.kick();
+        badges.kick();
       }
     });
     return () => {
       unsub();
       sync.stop();
       full.stop();
+      folders.stop();
+      badges.stop();
     };
   }, [enabled]);
 }

@@ -23,6 +23,8 @@ export interface Settings {
   /** true: Enter sends, Shift+Enter inserts a newline; false: Ctrl/⌘+Enter sends. */
   enterToSend: boolean;
   sidebarWidth: number;
+  /** "Safe mode": no message box and no sending, for people who mostly read. Per device. */
+  readOnly: boolean;
 }
 
 interface SettingsState extends Settings {
@@ -49,6 +51,7 @@ export function defaultSettings(): Settings {
     wallpaper: 'doodles',
     enterToSend: !isCoarsePointer(),
     sidebarWidth: SIDEBAR_DEFAULT,
+    readOnly: false,
   };
 }
 
@@ -79,6 +82,7 @@ export function loadSettings(): Settings {
       typeof src.sidebarWidth === 'number' && Number.isFinite(src.sidebarWidth)
         ? clampSidebar(src.sidebarWidth)
         : base.sidebarWidth,
+    readOnly: src.readOnly === true,
   };
 }
 
@@ -89,6 +93,7 @@ function persisted(s: Settings): Settings {
     wallpaper: s.wallpaper,
     enterToSend: s.enterToSend,
     sidebarWidth: s.sidebarWidth,
+    readOnly: s.readOnly,
   };
 }
 
@@ -99,7 +104,8 @@ export const useSettings = create<SettingsState>()((set) => ({
     if (next.sidebarWidth != null) next.sidebarWidth = clampSidebar(next.sidebarWidth);
     set(next);
   },
-  reset: () => set(defaultSettings()),
+  // safe mode is a guard, not a looks preference: "reset to defaults" leaves it alone
+  reset: () => set((s) => ({ ...defaultSettings(), readOnly: s.readOnly })),
 }));
 
 useSettings.subscribe((s) => storage.setJSON(STORAGE_KEYS.settings, persisted(s)));
@@ -147,6 +153,11 @@ export function initSettings(): () => void {
       applySettings(s);
     }
   });
+  // another tab changed the settings; safe mode in particular has to hold everywhere
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === STORAGE_KEYS.settings) useSettings.setState(loadSettings());
+  };
+  window.addEventListener('storage', onStorage);
   let mql: MediaQueryList | null = null;
   const onSystem = () => {
     if (useSettings.getState().theme === 'system') applySettings();
@@ -158,6 +169,7 @@ export function initSettings(): () => void {
     /* no matchMedia */
   }
   return () => {
+    window.removeEventListener('storage', onStorage);
     unsub();
     mql?.removeEventListener('change', onSystem);
   };

@@ -8,6 +8,7 @@ import { useBots } from '@/stores/bots';
 import { unreadOf, useChats } from '@/stores/chats';
 import { useConversationLive, useThreadsLive } from '@/stores/live';
 import { useMessages } from '@/stores/messages';
+import { useSettings } from '@/stores/settings';
 import { useReplyCounts, useTopicView } from '@/stores/threads';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
@@ -187,7 +188,8 @@ function Inner({
     [scope, chat.id],
   );
 
-  const canReply = chat.can_send !== false && (chat.send_bot_ids?.length ?? 0) > 0;
+  const readOnly = useSettings((s) => s.readOnly);
+  const canReply = !readOnly && chat.can_send !== false && (chat.send_bot_ids?.length ?? 0) > 0;
   const env = useMemo<MessageEnv>(
     () => ({
       chatId: chat.id,
@@ -250,16 +252,21 @@ function Inner({
           labelTopics={allTopics}
           onJumpToMessage={actions.jumpTo}
         />
-        <Composer
-          key={key}
-          scope={scope}
-          chat={chat}
-          bots={bots}
-          replyTo={replyTo}
-          onCancelReply={() => setReplyTo(null)}
-          onSent={() => void useMessages.getState().jumpToLatest(scope)}
-          autoFocus={variant === 'main'}
-        />
+        {readOnly ? (
+          // safe mode: nothing to type into; keep the list clear of the home indicator
+          <div className="pb-safe shrink-0" />
+        ) : (
+          <Composer
+            key={key}
+            scope={scope}
+            chat={chat}
+            bots={bots}
+            replyTo={replyTo}
+            onCancelReply={() => setReplyTo(null)}
+            onSent={() => void useMessages.getState().jumpToLatest(scope)}
+            autoFocus={variant === 'main'}
+          />
+        )}
       </section>
       {viewer ? (
         <MediaViewer

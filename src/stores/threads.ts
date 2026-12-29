@@ -36,6 +36,7 @@ interface ThreadsState {
   load: (chatId: number, opts?: { signal?: AbortSignal }) => Promise<void>;
   noteMessages: (chatId: number, messages: readonly MessageLike[]) => void;
   applyUnread: (chatId: number, threadId: number, unread: number) => void;
+  markAllRead: (chatId: number) => void;
   reset: () => void;
 }
 
@@ -154,6 +155,13 @@ export const useThreads = create<ThreadsState>()((set, get) => ({
     const items = entry.items.map((t) =>
       t.thread_id === threadId ? { ...t, unread_count: unread } : t,
     );
+    set((s) => ({ byChat: { ...s.byChat, [chatId]: { ...entry, items } } }));
+  },
+
+  markAllRead(chatId) {
+    const entry = get().byChat[chatId];
+    if (!entry || !entry.items.some((t) => t.unread_count > 0)) return;
+    const items = entry.items.map((t) => (t.unread_count > 0 ? { ...t, unread_count: 0 } : t));
     set((s) => ({ byChat: { ...s.byChat, [chatId]: { ...entry, items } } }));
   },
 

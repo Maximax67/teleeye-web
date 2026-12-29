@@ -5,8 +5,12 @@ import type {
   BotMember,
   BotMembers,
   ChatDto,
+  ChatPreferencesBody,
   ChatsPage,
+  ChatsSummary,
   ChatsSync,
+  FolderDto,
+  FoldersResponse,
   MarkReadBody,
   MarkReadResult,
   MessagesPage,
@@ -31,6 +35,9 @@ export interface ListChatsQuery extends Signal {
   bots?: readonly number[];
   chatTypes?: readonly string[];
   search?: string;
+  /** true: only archived chats; false: leave them out; omitted: everything */
+  archived?: boolean;
+  folderId?: number;
 }
 
 /** Every call the UI makes. Stores receive this object, so tests can swap in a fake. */
@@ -128,6 +135,8 @@ export function createApi(http: HttpClient) {
             bots: q.bots,
             chat_types: q.chatTypes,
             search: q.search?.trim() || undefined,
+            archived: q.archived,
+            folder_id: q.folderId,
           },
         });
       },
@@ -179,6 +188,24 @@ export function createApi(http: HttpClient) {
           signal,
         });
       },
+      summary(bots?: readonly number[], signal?: AbortSignal): Promise<ChatsSummary> {
+        return http.json<ChatsSummary>(`${t}/chats/summary`, { signal, query: { bots } });
+      },
+      /** Reads everything in the given chats (every topic of a forum). */
+      markManyRead(chatIds: readonly number[], bots?: readonly number[]) {
+        return http.json<{ items: ChatDto[] }>(`${t}/chats/mark-read`, {
+          method: 'POST',
+          body: { chat_ids: chatIds },
+          query: { bots },
+        });
+      },
+      setPreferences(chatId: number, body: ChatPreferencesBody, bots?: readonly number[]) {
+        return http.json<ChatDto>(`${t}/chats/${chatId}/preferences`, {
+          method: 'PATCH',
+          body,
+          query: { bots },
+        });
+      },
       threads(
         chatId: number,
         bots?: readonly number[],
@@ -189,6 +216,24 @@ export function createApi(http: HttpClient) {
           query: { bots },
         });
       },
+    },
+
+    folders: {
+      list: (signal?: AbortSignal) => http.json<FoldersResponse>(`${t}/folders`, { signal }),
+      create: (name: string, chatIds: readonly number[]) =>
+        http.json<FolderDto>(`${t}/folders`, {
+          method: 'POST',
+          body: { name, chat_ids: chatIds },
+        }),
+      update: (id: number, body: { name?: string; chat_ids?: readonly number[] }) =>
+        http.json<FolderDto>(`${t}/folders/${id}`, { method: 'PATCH', body }),
+      remove: (id: number) => http.none(`${t}/folders/${id}`, { method: 'DELETE' }),
+      addChat: (id: number, chatId: number) =>
+        http.json<FolderDto>(`${t}/folders/${id}/chats/${chatId}`, { method: 'PUT' }),
+      removeChat: (id: number, chatId: number) =>
+        http.json<FolderDto>(`${t}/folders/${id}/chats/${chatId}`, { method: 'DELETE' }),
+      reorder: (ids: readonly number[]) =>
+        http.json<FoldersResponse>(`${t}/folders/order`, { method: 'PUT', body: { ids } }),
     },
 
     files: {

@@ -20,6 +20,8 @@ describe('parseHash / routeToHash', () => {
     ['#/c/5/r/77?m=90', { name: 'chat', chatId: 5, thread: { kind: 'reply', id: 77 }, focus: 90 }],
     ['#/settings', { name: 'settings', tab: null }],
     ['#/settings/bots', { name: 'settings', tab: 'bots' }],
+    ['#/settings/folders', { name: 'settings', tab: 'folders' }],
+    ['#/archive', { name: 'archive' }],
     ['#/login', { name: 'login' }],
     ['#/signup', { name: 'signup' }],
     ['#/reset-password?email=a%40b.co', { name: 'reset', email: 'a@b.co' }],

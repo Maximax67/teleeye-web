@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { chatHref, navigate } from '@/lib/router';
 import { useChats } from '@/stores/chats';
+import { chatsInView, listView, useOrganizer } from '@/stores/organizer';
 
 function inTextField(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -33,7 +34,12 @@ export function useShortcuts(opts: {
         return;
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-        const { ids } = useChats.getState();
+        // step through what the chat column shows: a folder, the archive or all chats
+        const { byId, ids: all, horizon, views } = useChats.getState();
+        const { screen, folders, folderId } = useOrganizer.getState();
+        const view = listView(screen, folders, folderId);
+        const read = view === 'all' ? horizon : views[view]?.horizon;
+        const ids = chatsInView(all, byId, view, folders, read).map((c) => c.id);
         if (!ids.length) return;
         const at = chatId == null ? -1 : ids.indexOf(chatId);
         const next = e.key === 'ArrowDown' ? Math.min(ids.length - 1, at + 1) : Math.max(0, at - 1);

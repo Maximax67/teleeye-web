@@ -5,6 +5,7 @@ import { useLayoutMode, useViewportVars, type LayoutMode } from '@/lib/hooks';
 import { GENERAL_TOPIC_ID } from '@/lib/topics';
 import { useChats } from '@/stores/chats';
 import { useChatsLive } from '@/stores/live';
+import { useOrganizer } from '@/stores/organizer';
 import { clampSidebar, useSettings } from '@/stores/settings';
 import { ChatList } from '../chats/ChatList';
 import { ConversationView } from '../conversation/ConversationView';
@@ -168,8 +169,20 @@ export function AppShell() {
   const leave = useCallback(() => navigate('#/'), []);
   useShortcuts({ chatId, panelOpen: hasThread && layout === 'desktop', closePanel, leave });
 
-  // phone: one pane at a time. The list is shown on the home route only.
-  const listVisible = layout !== 'phone' || route.name === 'home' || route.name === 'notfound';
+  // on a phone the route says which list is shown; wider screens keep the archive beside a chat
+  useEffect(() => {
+    if (route.name === 'archive') useOrganizer.getState().setScreen('archive');
+    else if (route.name === 'home' && layout === 'phone') {
+      useOrganizer.getState().setScreen('main');
+    }
+  }, [route.name, layout]);
+
+  // phone: one pane at a time. The list is shown on the home and archive routes only.
+  const listVisible =
+    layout !== 'phone' ||
+    route.name === 'home' ||
+    route.name === 'archive' ||
+    route.name === 'notfound';
   const width =
     layout === 'desktop' ? sidebarWidth : layout === 'tablet' ? TABLET_SIDEBAR : undefined;
 

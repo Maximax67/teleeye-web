@@ -1,9 +1,10 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
-export type SettingsTab = 'profile' | 'bots' | 'sessions' | 'appearance' | 'about';
+export type SettingsTab = 'profile' | 'bots' | 'folders' | 'sessions' | 'appearance' | 'about';
 export const SETTINGS_TABS: readonly SettingsTab[] = [
   'profile',
   'bots',
+  'folders',
   'sessions',
   'appearance',
   'about',
@@ -14,6 +15,7 @@ export type ThreadRef =
 
 export type Route =
   | { name: 'home' }
+  | { name: 'archive' }
   | { name: 'chat'; chatId: number; thread: ThreadRef | null; focus: number | null }
   | { name: 'settings'; tab: SettingsTab | null }
   | { name: 'login' }
@@ -48,6 +50,7 @@ export function parseHash(hash: string): Route {
     else if (kind !== undefined) return { name: 'notfound' };
     return { name: 'chat', chatId, thread, focus };
   }
+  if (head === 'archive' && parts.length === 1) return { name: 'archive' };
   if (head === 'settings') {
     const tab = parts[1] as SettingsTab | undefined;
     return { name: 'settings', tab: tab && SETTINGS_TABS.includes(tab) ? tab : null };
@@ -62,6 +65,8 @@ export function routeToHash(route: Route): string {
   switch (route.name) {
     case 'home':
       return '#/';
+    case 'archive':
+      return '#/archive';
     case 'chat': {
       let s = `#/c/${route.chatId}`;
       const t = route.thread;

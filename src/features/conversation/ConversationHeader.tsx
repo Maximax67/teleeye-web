@@ -1,6 +1,8 @@
-import { ArrowLeft, Info, X } from 'lucide-react';
+import { ArrowLeft, Info, ShieldCheck, X } from 'lucide-react';
 import type { ChatDto } from '@/api';
+import { navigate } from '@/lib/router';
 import { chatTitle } from '@/stores/chats';
+import { useSettings } from '@/stores/settings';
 import { Avatar } from '@/ui/Avatar';
 import { IconButton } from '@/ui/IconButton';
 import { cn } from '@/lib/cn';
@@ -24,6 +26,7 @@ export function ConversationHeader({
   onClose,
   onInfo,
 }: ConversationHeaderProps) {
+  const readOnly = useSettings((s) => s.readOnly);
   const title = chatTitle(chat);
   const subtitle = heading ? title : chatKindLabel(chat);
   return (
@@ -61,6 +64,15 @@ export function ConversationHeader({
           </span>
         </span>
       </button>
+      {readOnly ? (
+        <IconButton
+          label="Safe mode is on: sending is off"
+          onClick={() => navigate('#/settings')}
+          className="text-accent"
+        >
+          <ShieldCheck size={20} />
+        </IconButton>
+      ) : null}
       <IconButton label="Chat info" onClick={onInfo} className="hidden sm:inline-flex">
         <Info size={20} />
       </IconButton>

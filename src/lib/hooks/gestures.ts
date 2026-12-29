@@ -8,10 +8,13 @@ interface Point {
 /**
  * Long-press (touch) handler props. iOS does not fire `contextmenu` for a long press, Android does:
  * the timer covers both and a second call for the same press is harmless for idempotent handlers.
+ * The click some browsers send when the finger is lifted afterwards is swallowed, so that a long
+ * press on a link or button does not also activate it.
  */
 export function useLongPress(onLongPress: (at: Point) => void, ms = 450) {
   const timer = useRef<number | null>(null);
   const start = useRef<Point | null>(null);
+  const fired = useRef(false);
   const handler = useRef(onLongPress);
   useEffect(() => {
     handler.current = onLongPress;
@@ -25,6 +28,7 @@ export function useLongPress(onLongPress: (at: Point) => void, ms = 450) {
   return {
     onTouchStart: (e: React.TouchEvent) => {
       const t = e.touches[0];
+      fired.current = false;
       if (!t || e.touches.length > 1) return cancel();
       start.current = { x: t.clientX, y: t.clientY };
       if (timer.current != null) window.clearTimeout(timer.current);
@@ -32,6 +36,7 @@ export function useLongPress(onLongPress: (at: Point) => void, ms = 450) {
         const at = start.current;
         cancel();
         if (at) {
+          fired.current = true;
           navigator.vibrate?.(8);
           handler.current(at);
         }
@@ -44,6 +49,16 @@ export function useLongPress(onLongPress: (at: Point) => void, ms = 450) {
     },
     onTouchEnd: cancel,
     onTouchCancel: cancel,
+    onPointerDown: (e: React.PointerEvent) => {
+      // a mouse click after a touch long press is a real click
+      if (e.pointerType === 'mouse') fired.current = false;
+    },
+    onClickCapture: (e: React.MouseEvent) => {
+      if (!fired.current) return;
+      fired.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
   };
 }
 
